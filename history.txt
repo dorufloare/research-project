@@ -1,0 +1,15 @@
+2026-11-18  9b296cc  related work chapter + some paper polishing
+2026-11-16  e6c8eda  chapter 6
+2026-11-16  bd6c27d  forced inlining for fair benchmarks
+2026-11-16  3697188  chapter 5
+2026-11-16  3cb7365  wrote chapter 4
+2026-11-14  2604dc7  reran and added new benchmarks
+2026-11-12  bd97964  5,6 dimensions + huge pages test
+2026-11-11  2c85f64  redone benchmark more accurately
+2026-11-10  8ecdd45  cache and page miss benchmarks
+2026-11-10  b5b7035  index computation benchmarks + fast morton layout
+2026-11-10  f88a65c  initial benchmarks
+2026-11-10  0da7594  tiled layout
+2026-11-10  941dabf  hilbert layout k-dimensional
+2026-11-10  06501bb  morton layout
+2026-11-10  8856b64  skeleton + row major layout

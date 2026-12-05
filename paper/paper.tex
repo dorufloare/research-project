@@ -1,0 +1,528 @@
+\documentclass[acmsmall,screen,review]{acmart}
+
+\usepackage{tabularx}
+
+\setcopyright{none}
+\acmJournal{TACO}
+
+\begin{document}
+
+\title{Locality, Prefetching and Indexing Cost: Understanding the Tradeoffs of Space-Filling Curve Layouts in K Dimensions}
+
+\author{Doru Floare}
+\affiliation{%
+  \institution{Babe\c{s}-Bolyai University}
+  \city{Cluj-Napoca}
+  \country{Romania}}
+
+% TODO: CCS concepts and keywords
+\begin{abstract}
+% TODO
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}\label{sec:1}
+
+% TODO
+
+\subsection{Why the memory layout of multidimensional data matters}\label{sec:1.1}
+
+% TODO
+
+\subsection{Locality, prefetching and index computation as competing concerns}\label{sec:1.2}
+
+% TODO
+
+\subsection{Contributions and research questions}\label{sec:1.3}
+
+% TODO
+
+\section{Background}\label{sec:2}
+
+% TODO
+
+\subsection{The memory hierarchy: caches, the TLB and pages}\label{sec:2.1}
+
+% TODO
+
+\subsection{Hardware prefetching and the access patterns it can predict}\label{sec:2.2}
+
+% TODO
+
+\subsection{Space-filling curves and their generalization to K dimensions}\label{sec:2.3}
+
+% TODO
+
+\subsection{Other layout strategies: row-major and tiling}\label{sec:2.4}
+
+% TODO
+
+\section{Related Work}\label{sec:3}
+
+This section reviews earlier work on curve-based memory layouts and on the hardware mechanisms they interact with, and relates its findings to our measurements from Section~\ref{sec:6} where the conditions are comparable.
+
+\subsection{Reordering data along space-filling curves}\label{sec:3.1}
+
+Space-filling curves were first used for irregular applications, in which the order of the data in memory is not given by the structure of the program. \citet{ding1999} reorganise data and computation at run time, grouping accesses to the same data and packing data in the order in which it is used. \citet{mellorcrummey2001} reorder both data and computation along a Hilbert curve in codes such as the molecular dynamics benchmark moldyn, and show that this improves the use of cache lines and TLB entries at several levels of the memory hierarchy. In both cases the curve is used once, to permute the data before the computation, so its cost is small. In our setting the data is a dense grid addressed by coordinates, and the position on the curve has to be computed on every access.
+
+\subsection{Recursive and curve-based layouts for dense arrays}\label{sec:3.2}
+
+\citet{chatterjee1999} evaluate five recursive layouts, among them Morton and Hilbert variants, for matrix multiplication, motivated in part by the poor TLB behaviour of row-major tiles. The recursive layouts reduce the execution time by a factor of 1.2 to 2.5, and the layout functions perform alike, because the address computation is embedded in the recursion of the algorithm. In our stencil every index is computed independently, and the Hilbert order is between 10.5 and 12.3 times slower than Morton with pdep (Section~\ref{sec:6.4}), which shows how much the outcome depends on the way the index is computed.
+
+\citet{thiyagalingam2004} study Morton layout for two-dimensional arrays, with the index computed by table lookup. They show that aligning the array to a page boundary improves its locality, and that compilers cannot exploit the relation between neighbouring Morton addresses as they do for row-major order. This is the mechanism we observe in the coordinate-order traversal (Section~\ref{sec:6.2}), and the software prefetching they name as future work is studied in Section~\ref{sec:6.3}.
+
+\citet{swatman2023} search a family of generalised Morton layouts for two- and three-dimensional arrays with an evolutionary algorithm and find faster layouts for four of eight kernels, but not for the two stencils. They report that an index computed with pdep costs about one cycle more than the row-major index, which agrees with our difference of less than 0.2 ns (Section~\ref{sec:6.4}).
+
+\subsection{Cache-oblivious algorithms}\label{sec:3.3}
+
+\citet{frigo1999} show that recursive divide-and-conquer algorithms can reach an asymptotically optimal number of cache misses at every level of the hierarchy without knowing the cache parameters. Curve layouts apply the same idea to the data. The underlying ideal-cache model, however, counts only misses: it ignores the cost of computing addresses and the hardware prefetcher, both of which decide between layouts in our results, which is why our model in Section~\ref{sec:4} includes them.
+
+\subsection{The cost of computing curve indices}\label{sec:3.4}
+
+\citet{lawder2001} compute Hilbert indices for multi-dimensional database indexing with precomputed state tables, a setting in which the mapping cost matters little compared to disk accesses. \citet{abusalem2016} count the operations needed for the Hilbert, Peano and Morton mappings, find Morton the cheapest, and report a speedup of about 3.6 for a hybrid Morton layout in a matrix decomposition, without separating indexing cost from locality. Our encoding benchmark measures these costs for up to six dimensions: the Hilbert index is 70 to 90 times more expensive than the row-major index (Section~\ref{sec:6.4}), and comparing two implementations of the same Morton layout separates the indexing cost from the locality gain.
+
+\subsection{Space-filling curves in higher dimensions and in applications}\label{sec:3.5}
+
+\citet{walker2023orderings} generalises Morton and Hilbert orders to three-dimensional volumes of arbitrary size, without a performance evaluation. \citet{walker2023movement} compare the orders for a three-dimensional stencil and find the curves faster on an Intel Xeon processor but not on an AMD Epyc processor. \citet{araujo2021} reorder the mesh of a spectral element method along a Hilbert curve and reduce the execution time by 9 to 25\%. \citet{reissmann2016} study matrix multiplication with Morton and Hilbert order: row-major order is fastest while the data fits in the cache, Morton order overtakes it for larger data, and the Hilbert order is about an order of magnitude slower despite almost the same locality. These findings match ours closely (Sections~\ref{sec:6.1} and \ref{sec:6.4}).
+
+\subsection{Hardware prefetching and large pages}\label{sec:3.6}
+
+The survey in \cite{bakhshalipour2020} describes the main classes of hardware prefetchers, from stream and stride prefetchers to spatial and temporal ones, and \citet{drepper2007} explains how prefetching, caches and the TLB interact. Stream and stride prefetchers suit row-major order, but none of these mechanisms targets the hierarchical miss pattern of a space-filling curve (Section~\ref{sec:6.2}), and we found no work on prefetching for curve-ordered arrays. \citet{choi2019} show that huge pages reduce TLB costs but are not always beneficial, and several applications recommend disabling them. In our experiments transparent huge pages distorted early measurements (Section~\ref{sec:5.2}), and 2 MB pages reduced the advantage of the curve (Section~\ref{sec:6.5}).
+
+\subsection{Open problems in existing work}\label{sec:3.7}
+
+Existing work leaves four gaps. Most studies consider two or three dimensions only. Most report only execution time, so locality and indexing cost cannot be separated, which explains contradictory results such as \cite{chatterjee1999} and \cite{reissmann2016}. The effect of curve layouts on the hardware prefetcher, and whether software prefetching along the curve can compensate, has not been measured. Finally, the TLB is often named as a motivation \cite{mellorcrummey2001,chatterjee1999}, but its share of the curve's advantage has not been quantified. This paper addresses these gaps by studying locality, predictability and indexing cost together, for K from 2 to 6 and for 4 KB and 2 MB pages.
+
+Our experiments are compared with the literature at the level of benchmarks and metrics. Like the cited works, we use synthetic data generated for the kernel, since the performance of a layout does not depend on the values stored in the array. For K = 2 our stencil reads the same four neighbours as the Jacobi2D stencil used by \citet{swatman2023} and the two-dimensional stencil used by \citet{thiyagalingam2004}, and for K = 3 it is a smaller variant of the three-dimensional stencils of \citet{walker2023movement} and of the Himeno benchmark used in \cite{swatman2023}. Table~\ref{tab:3.1} lists the metrics for which earlier results exist and those for which our study provides the first values. For the first group we expect results similar to the literature, which serves as a validation of our measurements; the second group contains the new contributions of this paper.
+
+\begin{table}[tbp]
+\small
+\caption{Metrics compared with the literature, with the expectation and the result of our study.}
+\label{tab:3.1}
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.22\linewidth}*{3}{>{\raggedright\arraybackslash}X}}
+\toprule
+Metric & Literature & Expected & Our result \\
+\midrule
+Layout effect while the data fits in the cache & Row-major as fast or faster \cite{reissmann2016} & Similar & Within 6\% (Section~\ref{sec:6.4}) \\
+Speedup of Morton over row-major, large data & Morton faster out of cache \cite{reissmann2016}, curves faster on one of two processors \cite{walker2023movement} & Similar & 1.3 to 1.7 (Section~\ref{sec:6.5}) \\
+Slowdown of Hilbert compared to Morton & About an order of magnitude \cite{reissmann2016} & Similar & 10.5 to 12.3 (Section~\ref{sec:6.4}) \\
+Locality of Hilbert compared to Morton & About 2\% fewer cache misses \cite{reissmann2016} & Similar & Same footprint (Section~\ref{sec:6.1}) \\
+Extra cost of a pdep index over row-major & About one cycle \cite{swatman2023} & Similar & Below 0.2 ns (Section~\ref{sec:6.4}) \\
+Best layout for a stencil along the axes & No layout better than row-major \cite{swatman2023} & Similar & Row-major 2.8 to 3.5 times faster (Section~\ref{sec:6.2}) \\
+Gap recovered by prefetching along the curve & Not measured, future work in \cite{thiyagalingam2004} & New & 16 to 78\% (Section~\ref{sec:6.3}) \\
+Share of the curve's advantage due to the TLB & Not quantified \cite{mellorcrummey2001,chatterjee1999} & New & 4 to 44\% (Section~\ref{sec:6.5}) \\
+Behaviour for K > 3 & Not studied & New & K = 2 to 6 (Section~\ref{sec:6.5}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{A Model of the Tradeoff}\label{sec:4}
+
+This section introduces the model we use to reason about the three properties of a layout before measuring them. Every quantity in it can be derived from the layout mapping alone, without executing the kernel, which allows us to state our expectations in advance and to test them against the measurements in Section~\ref{sec:6}.
+
+We consider a K-dimensional grid with n cells along each dimension, N = $n^{K}$ cells in total, where each cell stores a double-precision value (8 bytes). A layout is a bijective mapping L from the coordinate vector x = (x0, \ldots{}, x(K-1)) to a linear position L(x) in $\{0, \ldots, N - 1\}$. Bijectivity guarantees that each cell occupies exactly one position and that the array contains no gaps. The Morton and Hilbert orderings are defined for n a power of two, which we assume throughout. For the tiled layout we additionally require the tile size to divide n.
+
+The kernel under study is a (2K + 1)-point stencil: for a cell x it reads x and its 2K axis-aligned neighbours x + $e_{d}$ and x - $e_{d}$, where $e_{d}$ denotes the unit vector along dimension d. The stencil is evaluated only for interior cells, so every neighbour lies inside the grid.
+
+\subsection{Locality: how many pages and cache lines a neighborhood of points spans in a given layout}\label{sec:4.1}
+
+A stencil reads 2K + 1 values, but the memory hierarchy operates at the granularity of cache lines and pages. We therefore measure locality as the number of distinct cache lines (64 bytes, i.e. 8 doubles) and distinct pages (4 KB, i.e. 512 doubles) touched by a single stencil:
+
+\begin{equation*}
+\mathrm{lines}(x) = \bigl|\{\lfloor L(y)/8 \rfloor : y \text{ in the stencil of } x\}\bigr|
+\end{equation*}
+\begin{equation*}
+\mathrm{pages}(x) = \bigl|\{\lfloor L(y)/512 \rfloor : y \text{ in the stencil of } x\}\bigr|
+\end{equation*}
+
+The averages of lines(x) and pages(x) over all interior cells form the footprint of the layout. The line count approximates the number of cache-line transfers per stencil, while the page count determines how many TLB entries a single stencil requires.
+
+For row-major order the footprint can be derived analytically. The two neighbours along the last, fastest-varying dimension are adjacent in memory and usually fall in the same cache line as the centre cell, whereas every other neighbour is at least n elements away and therefore lies in a separate line. This yields approximately 2K - 1 lines per stencil, that is, two additional lines for each added dimension. The page count is less regular. A neighbour along dimension d lies at a distance of $n^{K-1-d}$ elements and falls on a different page only when this distance exceeds the page size, so for row-major order the page count depends on both K and n.
+
+The Morton order behaves differently because it recursively groups cells into aligned blocks of 2 $\times$ 2 $\times$ \ldots{} $\times$ 2 cells and then groups these blocks in the same way. A large part of each stencil therefore falls within a single block, and we expect a smaller line count and a considerably smaller page count than for row-major order. We further expect the Hilbert order to have exactly the same footprint as Morton. Both traverse the same hierarchy of aligned blocks and differ only in the order of the sub-blocks within each block, which does not change the line or page a cell belongs to.
+
+Since the footprint considers each stencil in isolation, it does not capture reuse between consecutive stencils. To account for reuse, we additionally replay the address stream of the kernel through a simulated fully associative TLB with LRU replacement and count the resulting misses.
+
+\subsection{Predictability: how regular a layout looks to the hardware prefetcher}\label{sec:4.2}
+
+Hardware prefetchers detect access streams with a constant stride. After observing a sequential or fixed-stride pattern for a few accesses, the prefetcher issues requests ahead of the program and hides most of the memory latency.
+
+To characterise how a layout appears to such a prefetcher, we examine the offset of each cache miss relative to the current position of the traversal. When a traversal in memory order is at position i and misses on position j, we define the offset of that miss as j - i. A positive offset indicates that the missing data lies ahead of the traversal.
+
+For row-major order the offsets are highly regular. Nearly all misses are caused by the neighbour along the first dimension, located exactly $n^{K-1}$ elements ahead, so the misses form a single stream with a constant stride, which is precisely the case hardware prefetchers are designed for. For a space-filling curve the offsets span several orders of magnitude, from a few elements to millions, depending on the level of the block boundary that separates a cell from its neighbour. No single stride describes this stream.
+
+We summarise this distribution with the coverage C(D), the fraction of misses whose offset lies between 0 and D. The coverage has a direct interpretation for prefetching. Suppose that the data up to D elements ahead of the traversal were always already in the cache. Every miss with an offset smaller than D would then disappear, while misses further ahead, or behind the current position, would remain. C(D) is therefore the largest fraction of misses that a prefetcher looking D elements ahead could remove. For example, a coverage of 0.7 at D = 4096 means that loading the next 4096 elements in advance could avoid at most 70\% of the misses. Since hardware performance counters are not available in our environment, we cannot observe the misses of the real processor. Instead, we record the sequence of addresses accessed by the kernel and replay it through a simulated LRU cache with the capacity of the L3 cache (24 MB), noting the offset of every miss.
+
+\subsection{Indexing cost and how it grows with the number of dimensions}\label{sec:4.3}
+
+Every access requires the linear position of the cell to be computed first, and the cost of this computation differs considerably between layouts. Row-major order requires K multiplications and K additions. The tiled layout requires a division and a remainder per dimension, followed by two row-major computations, one for the index of the tile and one for the position within it. A direct implementation of the Morton order iterates over every bit of every coordinate, for a total of K log2(n) steps. With the BMI2 pdep instruction the bits of one coordinate are distributed in a single instruction, which reduces the cost to K instructions. The Hilbert index, computed with Skilling's algorithm \cite{skilling2004}, requires a pass over the bits with several operations per dimension, followed by the same bit interleaving as the Morton order.
+
+Because a stencil requires 2K + 1 positions, a straightforward implementation pays this cost 2K + 1 times per cell, for a total indexing cost of approximately (2K + 1) c, where c is the cost of a single index computation. Both factors increase with K: the number of neighbours grows linearly, and c itself grows with the number of coordinates.
+
+For the Morton order, and for row-major order when n is a power of two, neighbour positions can be computed incrementally. In both layouts each coordinate occupies a fixed subset of the bits of the index (interleaved for Morton, contiguous for row-major), so the neighbour along dimension d is obtained by incrementing or decrementing only those bits, without recomputing the full index. This technique is known as dilated integer arithmetic, and the light stencil described in Section~\ref{sec:5} relies on it. The Hilbert order does not admit this shortcut, since its sub-blocks are rotated and reflected.
+
+\subsection{Can software follow an order that the hardware cannot? Layout-aware prefetching}\label{sec:4.4}
+
+If the hardware prefetcher cannot follow the access pattern of a curve, the program can issue prefetches explicitly. Our software prefetcher relies on the fact that the array is stored in curve order. Traversing the curve is therefore equivalent to traversing memory sequentially, and while processing position i the program requests the cache line that contains position i + D. One prefetch is issued per cache line, that is, every 8 cells, and it targets the L2 cache rather than L1.
+
+The prefetcher operates entirely in one dimension and never computes the position of a neighbour. The underlying assumption is that, because the curve preserves locality, a window of D elements ahead of the traversal already contains most of the data required by the upcoming stencils, so that the K-dimensional access pattern is covered implicitly. The coverage C(D) from Section~\ref{sec:4.2} measures the extent to which this assumption holds.
+
+This design also keeps the overhead low. Prefetching the actual neighbours of a future cell would require computing their positions and would reintroduce exactly the indexing cost that the curve already suffers from. Our first implementation followed this approach and turned out slower than running without any prefetching (see Section~\ref{sec:6}).
+
+\subsection{What the model predicts, and under which assumptions}\label{sec:4.5}
+
+Combining the three components, the time needed to evaluate one stencil can be approximated as
+
+\begin{equation*}
+T \approx (2K + 1)\,c + \mathrm{lines} \cdot t_{\mathrm{line}} + \mathrm{pages} \cdot t_{\mathrm{page}}
+\end{equation*}
+
+where c is the cost of one index computation, lines and pages are the footprint from Section~\ref{sec:4.1}, and $t_{\mathrm{line}}$ and $t_{\mathrm{page}}$ are the average costs of a cache-line miss and of a TLB miss. We do not fit $t_{\mathrm{line}}$ and $t_{\mathrm{page}}$ to the measurements. The purpose of the expression is to explain qualitative trends rather than to predict absolute execution times, and it leads to four expectations:
+
+\begin{enumerate}
+\item As long as the data fits in the cache, the memory terms are small and the layout with the cheapest index computation should be the fastest. A space-filling curve should offer no advantage in this regime.
+\item When the data is much larger than the cache and cells are visited in random order, the memory terms dominate. Morton with pdep combines a low indexing cost with a small footprint and should therefore outperform row-major order, by a factor that follows the ratio of their footprints.
+\item When cells are visited in row-major order, the row-major layout produces sequential memory accesses whose misses are largely hidden by the hardware prefetcher, so it should be the fastest layout.
+\item The benefit of the software prefetcher should follow C(D). If misses move further ahead along the curve as K increases, this benefit should decrease with K.
+\end{enumerate}
+
+The model relies on several simplifications. It assigns the same cost to every cache-line miss, regardless of whether the line is served from L2, L3 or main memory. The simulated cache and TLB are fully associative with exact LRU replacement, which real hardware only approximates. The simulations do not model the hardware prefetcher. Finally, we consider a single thread, 8-byte elements and one stencil shape. Section~\ref{sec:6} examines which of these simplifications affect the conclusions.
+
+\section{Methodology}\label{sec:5}
+
+This section describes the experiments used to test the model from Section~\ref{sec:4}: which layouts and kernels we compare, how we vary the dimensionality, the problem size and the page size, what we measure, and how the measurements are related back to the model. All code was written for this project in C++20. The layouts are header-only templates parameterised by the number of dimensions K, so that the same kernel source is compiled for every combination of layout and K.
+
+\subsection{Layouts and workloads compared}\label{sec:5.1}
+
+We compare five layouts. Row-major order is the default layout of C and C++ arrays and serves as the baseline. The tiled layout splits the grid into tiles of $t^{K}$ cells, with t = 4 unless stated otherwise, and stores both the tiles and the cells inside each tile in row-major order. It represents the classical blocking approach that space-filling curves are usually compared against. For the Morton order we include two implementations of the same mapping: a direct one that interleaves the coordinate bits in a loop, and one based on the pdep and pext instructions of the BMI2 instruction set extension. Both produce identical layouts and differ only in their indexing cost, which allows us to separate the effect of the layout from the effect of its implementation. The Hilbert order is computed with Skilling's algorithm \cite{skilling2004}, which supports any number of dimensions. Together, these layouts represent the approaches discussed in Section~\ref{sec:3}: row-major order as the standard layout, the tiled layout as classical blocking \cite{chatterjee1999}, the two Morton implementations as a simple and a hardware-supported index computation \cite{thiyagalingam2004,swatman2023}, and the Hilbert order as the curve used in \cite{mellorcrummey2001,walker2023movement,reissmann2016}.
+
+The correctness of every layout is checked by automated tests. For each layout and for K from 1 to 6 we verify that decoding and re-encoding every index returns the same index and that every decoded coordinate lies inside the grid, which together show that the mapping is a bijection. For the Hilbert order we additionally check that consecutive indices are neighbours in the grid, and for the pdep version of Morton that it produces exactly the same indices as the loop version.
+
+The main workload is the (2K + 1)-point stencil defined in Section~\ref{sec:4}, which reads an input array and writes a separate output array. We evaluate it in three traversal orders. In the coordinate order the cells are visited row by row, with the last coordinate varying fastest, which is the natural loop order for row-major data. In the layout order the cells are visited in increasing memory position, which for a curve means following the curve, and each position is first decoded into coordinates. In the random order the stencil is applied to a fixed list of randomly chosen interior cells, as many as there are interior cells in the grid. The list is generated with a fixed seed before timing starts, so all layouts see the same sequence of cells. The random order removes any regularity from the traversal and isolates the locality of the layout itself, while the coordinate order represents the favourable case for row-major data. A test checks that all three traversals produce the same results for every layout, compared against values computed directly from the coordinates.
+
+For the prefetching experiments we use a second version of the stencil with minimal computation per cell. It walks through memory in order and finds the neighbours with the dilated arithmetic described in Section~\ref{sec:4.3}, so that it contains no index computation at all. Since n is a power of two, row-major order can be expressed with the same kind of bit masks as Morton, and both layouts run exactly the same code, differing only in the masks. Into this kernel we insert the one-dimensional prefetcher from Section~\ref{sec:4.4}, which issues one prefetch into the L2 cache per block of 8 cells, at a distance D of 64, 512, 4096 or 32768 elements ahead. D = 0 denotes the version without prefetching. To keep the inner loop free of bounds checks, the input array is padded with 32768 additional elements at the end.
+
+Finally, two microbenchmarks provide reference values. The first times only the index computation of each layout on $2^{20}$ random coordinates, without any access to the grid. The second measures the memory bandwidth of the machine by summing and by copying a 128 MB array.
+
+\subsection{Varying dimensionality, problem size and page size}\label{sec:5.2}
+
+We run all experiments for K = 2 to 6. To keep the results comparable across dimensions, n is chosen so that the total size stays approximately constant: n = 4096, 256, 64, 32 and 16 for K = 2 to 6. This gives $2^{24}$ cells, or 128 MB per array, for every K except K = 5. There, n = 16 would give an array of only 8 MB, which fits in the L3 cache, so we use n = 32 and $2^{25}$ cells (256 MB). A consequence of this choice is that the side length decreases as K grows. At K = 6 the grid has only 16 cells per side and only 45\% of the cells are interior cells, which has to be kept in mind when comparing results across dimensions.
+
+The problem size is varied separately for K = 3. Here the random-order stencil is run for n from 16 to 512, which corresponds to arrays from 32 KB to 1 GB and covers data that fits in the L1 cache, in L2, in L3 and only in main memory. To make the sizes comparable, every run evaluates the same number of stencils ($2^{22}$), and we report the time per stencil.
+
+The page size requires particular care. The Linux kernel used by WSL has transparent huge pages enabled in the ``always'' mode, so large allocations may be backed by 2 MB pages without the program requesting them. In our first measurements this happened silently: part of the arrays used huge pages, which reduced the measured difference between the layouts considerably. All benchmarks therefore disable transparent huge pages for the whole process with \texttt{prctl(PR\_SET\_THP\_DISABLE)} and report the amount of memory backed by huge pages, read from \texttt{/proc/self/smaps\_rollup}, which is 0 kB in every run. For the experiment with 2 MB pages, the arrays are allocated aligned to 2 MB and explicitly marked with \texttt{madvise(MADV\_HUGEPAGE)}, and the same report confirms that they are fully backed by huge pages. Comparing both cases shows which part of the difference between the layouts is due to the TLB.
+
+\subsection{What is measured and how}\label{sec:5.3}
+
+The experiments run on a laptop with an Intel Core Ultra 7 155H processor, which has a 48 KB L1 data cache and a 2 MB L2 cache per performance core and a 24 MB shared L3 cache. The operating system is Ubuntu 24.04 running in WSL2 on Windows 11, with 15 GB of memory available to the Linux environment. The code is compiled with GCC 13.3 using -O3 -march=native, and all runs are single-threaded.
+
+Execution time is measured with \texttt{std::chrono::steady\_clock}. Since the machine also runs other software, a single measurement can be distorted by external activity or by variations in processor frequency. All configurations of an experiment are therefore executed in turns within one round, and the round is repeated 7 times for the stencil experiments and 15 times for the shorter prefetching and indexing experiments, so that a disturbance affects all configurations alike. For each configuration we report the minimum over all rounds as the main value and the median as a check. A run in which the median exceeds the minimum by more than about 15\% is considered disturbed and is repeated. Every benchmark reads the output array after the timed runs, so that the compiler cannot eliminate the computation.
+
+The stencil function is a template instantiated for every layout and K, and GCC inlined it into the traversal loop for some instantiations but not for others. In the coordinate-order traversal, which needs about 1 ns per cell, a function call per cell changes the result considerably, so the inlining of the stencil function is enforced for all layouts.
+
+Hardware performance counters are not available in WSL, so cache and TLB behaviour is obtained by simulation. Because the kernels access memory only through the layout object, a layout can be wrapped in a recorder that reports the address of every element read from the input array. The footprint from Section~\ref{sec:4.1} is computed exactly from these addresses. TLB misses are obtained by replaying the address stream through fully associative LRU TLBs with 64 and 1536 entries for 4 KB pages and 32 entries for 2 MB pages, and the coverage C(D) from Section~\ref{sec:4.2} by replaying the address stream of the light stencil through a 24 MB LRU cache with 64-byte lines.
+
+\subsection{Checking the model against measurements}\label{sec:5.4}
+
+The model from Section~\ref{sec:4} makes four predictions, and each experiment is designed to test at least one of them. The size sweep tests the first prediction, that the layout should not matter while the data fits in the cache. The random-order stencil at the full problem size tests the second prediction: we compute the speedup of Morton over row-major order and compare it with the ratio of their footprints and of their simulated TLB misses. The coordinate-order stencil tests the third prediction. The light stencil with the one-dimensional prefetcher tests the fourth, by comparing the measured gain from prefetching with the coverage C(D) for each K.
+
+Since the model does not contain fitted constants, we do not expect it to reproduce absolute execution times. We consider it successful if it predicts the correct ranking of the layouts in each situation and the correct direction of the trends as K and the problem size change. The experiment with 2 MB pages provides an additional check. If the advantage of a curve came only from the TLB, it should disappear once huge pages remove most TLB misses, and the part that remains indicates how much of the advantage is due to cache lines.
+
+The cases in which the model fails are as informative as those in which it succeeds. Where the predicted and the measured rankings differ, or where the simulated miss ratios clearly overestimate the measured speedup, we use the simplifications listed in Section~\ref{sec:4.5} to explain the difference. These cases are discussed in Section~\ref{sec:6.6}.
+
+\section{Results and Analysis}\label{sec:6}
+
+This section presents the case study of this paper: the measurements and simulations described in Section~\ref{sec:5}, compared with the expectations from Section~\ref{sec:4.5}. All times are the minimum over the rounds of one experiment, and unless stated otherwise the arrays use 4 KB pages and the problem sizes from Section~\ref{sec:5.2} (n = 4096, 256, 64, 32 and 16 for K = 2 to 6).
+
+\subsection{Locality across layouts and dimensions}\label{sec:6.1}
+
+Table~\ref{tab:6.1} shows the footprint of a single stencil, that is, the average number of distinct cache lines and 4 KB pages it touches. The Morton and Hilbert columns are combined because their line counts are identical for every K and their page counts differ by less than 0.5\%. This confirms the expectation from Section~\ref{sec:4.1} that both curves group cells into the same aligned blocks and differ only in the order of the sub-blocks. The small differences in the page count appear for K $\geq$ 4, where a page of 512 cells does not always correspond to a complete block of the curve, so the order of the sub-blocks inside a partially covered block becomes visible.
+
+\begin{table}[tbp]
+\small
+\caption{Average number of distinct cache lines / 4 KB pages touched by one stencil.}
+\label{tab:6.1}
+\begin{tabular}{rrlll}
+\toprule
+K & n & Row-major & Tiled (t = 4) & Morton, Hilbert \\
+\midrule
+2 & 4096 & 3.25 / 3.00 & 2.50 / 1.51 & 2.50 / 1.19 \\
+3 & 256 & 5.24 / 4.00 & 4.50 / 2.05 & 4.00 / 1.73 \\
+4 & 64 & 7.23 / 5.23 & 6.48 / 2.68 & 6.00 / 2.68 \\
+5 & 32 & 9.20 / 7.07 & 8.47 / 3.87 & 8.00 / 3.87 \\
+6 & 16 & 11.14 / 8.00 & 10.43 / 5.71 & 10.00 / 5.29 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The line count of row-major order follows the analytical estimate of 2K - 1 closely, with a small excess caused by the stencils whose two neighbours along the last dimension fall into a different line than the centre. The space-filling curves touch between 0.75 and 1.25 lines fewer per stencil. In relative terms this advantage decreases with the number of dimensions, from a ratio of 1.30 at K = 2 to 1.11 at K = 6, because both layouts need about two additional lines for every added dimension, and a constant saving becomes less significant as the total grows. The difference in the page count is much larger. At K = 2 a row-major stencil touches three pages, one for each row involved, while a Morton stencil touches on average only 1.19 pages, a ratio of 2.53. This ratio also decreases with K, to 1.51 at K = 6. The tiled layout lies between the two in the line count and approaches the curves in the page count as K grows. For K = 4 and K = 5 its page count is exactly the same as that of Morton, since there a 4 KB page covers exactly the same box of cells in both layouts (4 $\times$ 4 $\times$ 4 $\times$ 8 cells at K = 4 and 2 $\times$ 4 $\times$ 4 $\times$ 4 $\times$ 4 cells at K = 5).
+
+The footprint describes a single stencil and ignores reuse between stencils. Table~\ref{tab:6.2} shows the TLB misses obtained by replaying the full address stream of the random-order stencil through the simulated TLB with 64 entries. For random access the simulated miss count per stencil equals the page count from Table~\ref{tab:6.1} almost exactly, and the larger TLB with 1536 entries gives the same ratios to within 1\%. This is expected: each array occupies 32768 pages or more, so even 1536 entries cover less than 5\% of it, and consecutive random stencils almost never share a page. For this traversal the footprint is therefore a sufficient description of the TLB behaviour, and the full simulation adds no information.
+
+\begin{table}[tbp]
+\small
+\caption{Simulated TLB misses per stencil, random order, 64 entries, 4 KB pages.}
+\label{tab:6.2}
+\begin{tabular}{rrrrrr}
+\toprule
+K & Row-major & Tiled & Morton & Hilbert & Row-major / Morton \\
+\midrule
+2 & 3.00 & 1.51 & 1.18 & 1.18 & 2.53 \\
+3 & 3.99 & 2.04 & 1.73 & 1.73 & 2.31 \\
+4 & 5.22 & 2.67 & 2.67 & 2.67 & 1.95 \\
+5 & 7.06 & 3.86 & 3.86 & 3.85 & 1.83 \\
+6 & 7.98 & 5.70 & 5.27 & 5.27 & 1.51 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The situation is reversed when the cells are visited in coordinate order (Table~\ref{tab:6.3}). Here row-major order causes few misses, between one and about four per page of the input array, while Morton causes between 7 and 19 times more misses in the 64-entry TLB and the Hilbert order between 7 and 47 times more, because a row of the grid is spread over many pages of the curve. With 1536 entries the difference shrinks to a factor of at most 6 for Morton and 7.5 for Hilbert, as the pages of several consecutive rows then remain in the TLB, and at K = 2 every layout reaches the minimum of one miss per page. Locality is therefore not a property of the layout alone. The curves have the better locality for a neighbourhood around an arbitrary cell, but the worse locality for a traversal that follows the axes of the grid.
+
+\begin{table}[tbp]
+\small
+\caption{Simulated TLB misses in coordinate order (thousands), 64 / 1536 entries, 4 KB pages. The input array has 32768 pages (65536 at K = 5).}
+\label{tab:6.3}
+\begin{tabular}{rllll}
+\toprule
+K & Row-major & Tiled & Morton & Hilbert \\
+\midrule
+2 & 32.8 / 32.8 & 32.8 / 32.8 & 589 / 32.8 & 851 / 32.8 \\
+3 & 97.5 / 32.8 & 195 / 32.8 & 683 / 126 & 683 / 126 \\
+4 & 93.2 / 32.7 & 968 / 188 & 968 / 188 & 1306 / 217 \\
+5 & 274 / 169 & 5069 / 246 & 5069 / 246 & 6464 / 1266 \\
+6 & 113 / 72.1 & 2394 / 86.0 & 1781 / 115 & 5265 / 451 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{How layouts affect the hardware prefetcher (RQ1)}\label{sec:6.2}
+
+The coordinate-order traversal is the case that favours row-major order most. The centre cells are read sequentially, and each neighbour along a non-last dimension forms another sequential stream at a fixed distance, which the hardware prefetcher can follow. Table~\ref{tab:6.4} compares the execution times for this traversal. Morton with pdep is slower than row-major order for every K, by a factor between 2.8 and 3.5. At K = 2 the row-major stencil processes both arrays (256 MB) in 14 ms, which corresponds to 19.2 GB/s and is close to the read bandwidth of 20.8 GB/s measured by the bandwidth benchmark, so in this case it is limited by the memory bandwidth. For K $\geq$ 4 it reaches only 8 to 10 GB/s, and other costs dominate.
+
+\begin{table}[tbp]
+\small
+\caption{Execution time of the stencil in coordinate order (ms).}
+\label{tab:6.4}
+\begin{tabular}{rrrrr}
+\toprule
+K & Row-major & Tiled & Morton (pdep) & Morton / row-major \\
+\midrule
+2 & 14.0 & 89 & 38.6 & 2.76 \\
+3 & 16.7 & 107 & 57.6 & 3.45 \\
+4 & 33.1 & 126 & 92.7 & 2.80 \\
+5 & 68.1 & 2270 & 212 & 3.12 \\
+6 & 26.3 & 1081 & 78.6 & 2.99 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The difference between the two layouts cannot be attributed to the memory accesses alone. Morton with pdep reaches only about 7 GB/s at K = 2, well below the bandwidth, so it is not limited by memory. Moreover, the indexing costs from Section~\ref{sec:6.4} were measured on independent random coordinates and do not carry over to this traversal. The row-major index is a linear function of the coordinates, so after inlining the compiler can obtain the indices of the neighbours from the index of the centre by adding a fixed offset. With Morton each of the 2K + 1 indices requires its own pdep computation. In coordinate order row-major order therefore benefits both from a sequential access pattern and from a cheaper index computation, and our measurements do not separate the two effects. The tiled layout is between 3.8 and 41 times slower than row-major order, mainly because of its index computation (Section~\ref{sec:6.4}). Its time varies irregularly with K, with a sharp increase at K = 5, which we did not investigate further.
+
+The light stencil isolates the effect of the access pattern even more clearly, because row-major order and Morton run exactly the same code there and differ only in the bit masks. Without software prefetching Morton is between 10\% and 17\% slower than row-major order for every K (Table~\ref{tab:6.6}, column D = 0). This penalty is not caused by a larger amount of work. In the cache simulation of the light walk, both layouts cause the same number of misses at K = 2 (2.10 million), and Morton causes only 3\% more at K = 3, yet it is 12\% and 17\% slower. Moreover, when the same kernel is run on a grid that fits in the L2 cache (K = 3, n = 32), Morton is even 2\% faster than row-major order. The penalty therefore appears only when the data has to come from memory, and it depends on where the misses occur rather than on how many there are.
+
+The distribution of the miss offsets explains this. For row-major order the misses form a single regular stream: at K = 2, 99.98\% of all misses lie between 4096 and 32768 elements ahead of the walk, consistent with the neighbour along the first dimension, which is always exactly one row (4096 elements) ahead. For K = 3 the corresponding share is 98.4\%. A hardware stream prefetcher can follow such a pattern without difficulty. For Morton the offsets are spread over several orders of magnitude, as Table~\ref{tab:6.5} shows. At K = 3, 20\% of the misses lie less than 64 elements ahead, 31\% between 64 and 512, 23\% between 512 and 4096 and 13\% between 4096 and 32768. Each range corresponds to a different level of the block hierarchy of the curve, and no constant stride describes this stream. The answer to the first part of RQ1 is therefore that a space-filling curve does hurt the hardware prefetcher, but in our kernels this costs 10 to 17\% when the curve is traversed in its own order, which is small compared to the effects of locality and of the indexing cost discussed in the following sections.
+
+\begin{table}[tbp]
+\small
+\caption{Coverage C(D) of the Morton layout: share of misses whose offset lies in [0, D), light walk, 24 MB LRU cache.}
+\label{tab:6.5}
+\begin{tabular}{rrrrrr}
+\toprule
+K & D = 64 & D = 512 & D = 4096 & D = 32768 & D = 262144 \\
+\midrule
+2 & 56\% & 82\% & 94\% & 98\% & 99\% \\
+3 & 20\% & 50\% & 73\% & 86\% & 93\% \\
+4 & 9\% & 25\% & 48\% & 68\% & 82\% \\
+5 & 6\% & 14\% & 32\% & 47\% & 64\% \\
+6 & 13\% & 16\% & 24\% & 39\% & 54\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What layout-aware prefetching recovers, and what it costs (RQ1)}\label{sec:6.3}
+
+Table~\ref{tab:6.6} shows the light stencil with the one-dimensional prefetcher from Section~\ref{sec:4.4} for all prefetch distances. For row-major order the prefetcher has no consistent effect. The times vary by at most 4\% in both directions, which is within the variation between rounds, so the hardware prefetcher already handles this layout and the software prefetches are redundant. For Morton every K benefits at the largest distance. The best result improves on the version without prefetching by 8.5\% at K = 2, 5.7\% at K = 3, 1.4\% at K = 4, 3.6\% at K = 5 and 3.3\% at K = 6. The short distances of 64 and 512 elements bring no significant gain at any K. A prefetch issued only 64 elements ahead, about 250 cycles before the data is needed, arrives too late to hide an access to main memory, and the misses within 512 elements are presumably handled by the hardware prefetchers already.
+
+\begin{table}[tbp]
+\small
+\caption{Light stencil with the one-dimensional prefetcher, execution time (ms) for each prefetch distance D. D = 0 means no prefetching.}
+\label{tab:6.6}
+\begin{tabular}{rlrrrrr}
+\toprule
+K & Layout & D = 0 & 64 & 512 & 4096 & 32768 \\
+\midrule
+2 & Row-major & 32.6 & 33.2 & 33.1 & 31.4 & 31.6 \\
+2 & Morton & 36.7 & 37.1 & 36.8 & 35.0 & 33.5 \\
+3 & Row-major & 47.9 & 49.7 & 49.3 & 49.9 & 49.9 \\
+3 & Morton & 55.9 & 56.4 & 55.5 & 54.2 & 52.8 \\
+4 & Row-major & 59.6 & 61.4 & 60.3 & 59.6 & 59.0 \\
+4 & Morton & 65.4 & 65.5 & 66.3 & 64.4 & 65.4 \\
+5 & Row-major & 112.8 & 114.0 & 114.8 & 113.7 & 114.4 \\
+5 & Morton & 130.6 & 132.8 & 130.1 & 127.5 & 125.9 \\
+6 & Row-major & 65.3 & 65.6 & 66.0 & 63.7 & 65.4 \\
+6 & Morton & 74.2 & 74.1 & 73.5 & 72.8 & 71.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A more informative measure is the share of the gap between Morton and row-major order that the prefetcher closes. At K = 2 the gap of 4.0 ms shrinks to 0.9 ms, so 78\% of the penalty caused by the curve is recovered. For K = 3 to 6 the recovered share is 39\%, 16\%, 26\% and 28\%. This decrease follows the coverage in Table~\ref{tab:6.5}: at D = 32768 the coverage falls from 98\% at K = 2 to 86\%, 68\%, 47\% and 39\% for K = 3 to 6. As K grows, the blocks of the curve contain $2^{K}$ times more cells per level, so the neighbours that cause misses lie further ahead in memory and a fixed prefetch distance reaches a smaller part of them. K = 4 deviates from this trend, but its medians vary by about 8\% between rounds, more than the differences in question, so the small gain at K = 4 should not be overinterpreted.
+
+Larger distances would raise the coverage further, but the distance cannot be increased without limit. A prefetch issued 32768 elements ahead requests data that will be used only after the walk has advanced by 256 KB, and with much larger distances the prefetched lines would compete for space in the 2 MB L2 cache with the data that is currently in use. The coverage C(D) is therefore an upper bound on what the prefetcher can recover, and the measured gains stay well below it for K $\geq$ 3.
+
+The prefetcher itself costs almost nothing. On the grid that fits in the L2 cache (K = 3, n = 32), where there is nothing to prefetch, the time with prefetching differs from the time without it by less than 1\% at every distance. This low overhead was not obtained on the first attempt, and the failed versions are informative about where the cost of prefetching comes from:
+
+\begin{enumerate}
+\item Our first prefetcher computed the positions of all 2K + 1 neighbours of a cell further along the walk and prefetched each of them. This made the stencil with Morton (pdep) 2.7 times slower than without prefetching, because it doubled the index computation, which is the dominant cost of the normal stencil.
+\item Issuing one prefetch per cell together with a check that the prefetched position lies inside the array made the light stencil with row-major order 30\% slower. The light stencil needs only about four cycles per cell, so a few additional instructions per cell are already significant. Padding the array and issuing one prefetch per cache line removed this overhead.
+\item Prefetching thousands of elements ahead into the L1 cache displaced data that was still needed. Directing the prefetches to the L2 cache avoided this.
+\end{enumerate}
+
+The answer to the second part of RQ1 is therefore that a simple one-dimensional prefetcher along the curve recovers a significant part of the penalty at low K (78\% at K = 2 and 39\% at K = 3) at a negligible cost, but its benefit decreases quickly as the dimensionality grows, and it only helps when the kernel is limited by memory latency rather than by computation.
+
+\subsection{When indexing cost outweighs the locality gain}\label{sec:6.4}
+
+Table~\ref{tab:6.7} shows the cost of a single index computation measured on random coordinates with n = 256. Row-major order and Morton with pdep are almost equally fast, between 0.5 and 1.9 ns, and both grow linearly with K. The same Morton mapping computed with a loop over the bits is 7.6 to 9.6 times slower than the pdep version, and the Hilbert index is 70 to 90 times slower than row-major order, reaching 133 ns at K = 6. The tiled layout costs between 4 and 12 ns, mainly because the division and remainder by the tile size are general integer divisions in our implementation, although for a power-of-two tile size they could be replaced by shifts.
+
+\begin{table}[tbp]
+\small
+\caption{Cost of one index computation (ns), random coordinates, n = 256.}
+\label{tab:6.7}
+\begin{tabular}{rrrrrr}
+\toprule
+K & Row-major & Morton (pdep) & Tiled & Morton (loop) & Hilbert \\
+\midrule
+2 & 0.47 & 0.58 & 3.8 & 5.5 & 41 \\
+3 & 0.84 & 0.99 & 5.6 & 8.2 & 65 \\
+4 & 1.21 & 1.36 & 8.1 & 10.4 & 88 \\
+5 & 1.54 & 1.61 & 10.5 & 13.4 & 110 \\
+6 & 1.85 & 1.90 & 12.4 & 18.2 & 133 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:6.8} shows the effect of these costs on the stencil in random order, where locality matters most. Morton with pdep is the fastest layout for every K. The loop version of the same layout has exactly the same memory accesses, yet it is between 4.3 and 6.6 times slower than the pdep version and 3.0 to 4.6 times slower than row-major order. The Hilbert order has the same footprint as Morton (Section~\ref{sec:6.1}) but is between 10.5 and 12.3 times slower than Morton with pdep. For both, the indexing cost completely outweighs the locality gain. This agrees with the observation of \citet{thiyagalingam2004} that the performance of Morton-ordered arrays depends strongly on how the index is computed. A comparison between layouts is therefore always also a comparison between their implementations, and a claim that a particular curve is slow may only reflect a slow implementation.
+
+\begin{table}[tbp]
+\small
+\caption{Execution time of the stencil in random order (ms).}
+\label{tab:6.8}
+\begin{tabular}{rrrrrr}
+\toprule
+K & Row-major & Tiled & Morton (loop) & Morton (pdep) & Hilbert \\
+\midrule
+2 & 1008 & 782 & 3192 & 609 & 6702 \\
+3 & 1176 & 1293 & 3508 & 823 & 9105 \\
+4 & 1338 & 1688 & 4924 & 924 & 11336 \\
+5 & 3002 & 7088 & 10237 & 2119 & 22174 \\
+6 & 1003 & 2947 & 4658 & 706 & 7449 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The tiled layout shows how the balance between the two effects shifts with K. At K = 2 its smaller footprint outweighs its indexing cost and it is 22\% faster than row-major order. From K = 3 on the tiled layout is slower than row-major order, by 10\% at K = 3 and by a factor of 2.4 at K = 5 and 2.9 at K = 6. For K = 4 and K = 5 the simulation gives the tiled layout exactly the same TLB misses as Morton, so the difference of a factor of 1.8 and 3.3 between them is due to the index computation alone.
+
+The layout-order traversal shows the same effect from the side of the decoding. There every cell is first decoded into coordinates, which for row-major order requires a division and a remainder per dimension, while Morton with pdep decodes with one pext instruction per dimension. As a result Morton is faster than row-major order in this traversal by a factor between 2.0 at K = 2 and 3.4 at K = 6, even though both read memory almost sequentially.
+
+Finally, the size sweep in Table~\ref{tab:6.9} shows when the locality of the curve begins to matter at all. While both arrays fit in the L2 cache (n = 16 and n = 32), the time per stencil lies between 2.8 and 3.6 ns for both layouts and the two layouts differ by at most 6\%. From n = 64 on, where the two arrays together no longer fit in the 2 MB L2 cache, Morton is clearly faster, and its advantage grows with the size up to a factor of 1.56 for arrays of 1 GB. Notably, at n = 128 the input array (16 MB) still fits in the 24 MB L3 cache, yet Morton is already 31\% faster. At this size the input array alone covers 4096 pages, more than twice the 1536 entries of the second-level TLB, so the TLB already plays a role before the data leaves the L3 cache.
+
+\begin{table}[tbp]
+\small
+\caption{Stencil in random order for K = 3 and growing n, $2^{22}$ stencils, time per stencil (ns).}
+\label{tab:6.9}
+\begin{tabular}{rrrrr}
+\toprule
+n & MB per array & Row-major & Morton (pdep) & Speedup \\
+\midrule
+16 & 0.03 & 2.90 & 2.81 & 1.03 \\
+32 & 0.25 & 3.57 & 3.36 & 1.06 \\
+64 & 2 & 8.23 & 6.77 & 1.22 \\
+128 & 16 & 30.1 & 23.0 & 1.31 \\
+256 & 128 & 73.7 & 51.2 & 1.44 \\
+512 & 1024 & 114.7 & 73.4 & 1.56 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{How the tradeoff changes as dimensionality grows (RQ2)}\label{sec:6.5}
+
+Table~\ref{tab:6.10} summarises the advantage of Morton with pdep over row-major order in random order for every K, together with the ratios predicted from the footprint. The speedups come from the huge page benchmark, which runs both layouts with 4 KB and with 2 MB pages in the same rounds, so that the two page sizes can be compared directly. With 4 KB pages the speedup decreases from 1.59 at K = 2 to 1.33 at K = 6, and with 2 MB pages it lies between 1.32 and 1.51. The main stencil benchmark gives 1.66 at K = 2 and between 1.42 and 1.45 for K = 3 to 6 for the same comparison (Table~\ref{tab:6.8}). The difference of up to 0.1 between the two benchmarks gives an idea of the uncertainty of these ratios: the minimum over the rounds is stable within one run, but the state of the machine differs between runs.
+
+\begin{table}[tbp]
+\small
+\caption{Speedup of Morton (pdep) over row-major order in random order, measured in the huge page benchmark, compared with the footprint ratios from Table~\ref{tab:6.1}.}
+\label{tab:6.10}
+\begin{tabular}{rrrrr}
+\toprule
+K & 4 KB pages & 2 MB pages & Line ratio & Page ratio (= simulated TLB) \\
+\midrule
+2 & 1.59 & 1.42 & 1.30 & 2.53 \\
+3 & 1.55 & 1.49 & 1.31 & 2.31 \\
+4 & 1.49 & 1.51 & 1.20 & 1.95 \\
+5 & 1.39 & 1.46 & 1.15 & 1.83 \\
+6 & 1.33 & 1.32 & 1.11 & 1.51 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Huge pages make the stencil faster for both layouts, by 14 to 30\% for row-major order and by 13 to 22\% for Morton. The absolute advantage of Morton shrinks from 362 to 204 ms at K = 2, from 440 to 307 ms at K = 3, from 462 to 403 ms at K = 4, from 853 to 816 ms at K = 5 and from 254 to 212 ms at K = 6. If the whole advantage of the curve were due to the TLB, it would disappear with 2 MB pages, because the 64 huge pages of a 128 MB array (128 at K = 5) fit easily in the second-level TLB. Instead only 44\% of the advantage disappears at K = 2, 30\% at K = 3 and between 4\% and 16\% for K = 4 to 6, where the speedup with 2 MB pages is about the same as with 4 KB pages or even slightly larger. The larger part of the advantage of the curve therefore comes from the smaller number of cache lines, and the share due to the TLB is largest at low K, where the page ratio is also highest.
+
+Taken together, the results show three mechanisms that weaken the advantage of the curves as the dimensionality grows. First, the relative saving in cache lines and pages decreases with K, as shown by both ratios in Table~\ref{tab:6.10}, because each added dimension adds two neighbours that lie far away in memory for every layout. Second, the indexing cost grows with K for every layout, linearly for row-major order and Morton with pdep and much faster for the tiled layout and the Hilbert order, and it is paid 2K + 1 times per stencil. Third, the gain from software prefetching along the curve decreases, because the misses move further ahead on the curve. The answer to RQ2 is that Morton with pdep remains the best layout for random access up to K = 6, but its advantage is smaller at higher K, from about 1.6 at K = 2 to between 1.3 and 1.4 at K = 6, while the layouts with an expensive index computation lose more and more ground as K grows.
+
+\subsection{Where the model holds and where it breaks (RQ3)}\label{sec:6.6}
+
+We now compare the four expectations from Section~\ref{sec:4.5} with the results.
+
+\begin{enumerate}
+\item While the data fits in the cache, the layout should have no effect, and the layout with the cheapest index computation should be the fastest. The first part holds: as long as both arrays fit in the L2 cache, the two layouts in the size sweep differ by at most 6\%, and on the small grid of the light stencil by 2\%. The second part could not be observed, because the index computations of row-major order and Morton with pdep differ by less than 0.2 ns. Contrary to the model, however, the point at which the layout starts to matter is not the size of the last-level cache, but the size of the L2 cache and the reach of the TLB: with an input array of 16 MB, which still fits in the L3 cache, Morton is already 31\% faster.
+\item For large data in random order Morton with pdep should be the fastest layout. This holds for every K, and the model also correctly predicts that the tiled layout loses to row-major order at higher K once its indexing cost is included, and that the loop version of Morton and the Hilbert order lose despite their small footprint. The size of the advantage, however, is not predicted by either ratio alone. The measured speedup with 4 KB pages (1.33 to 1.66 in the two benchmarks) lies between the line ratio (1.11 to 1.31) and the page ratio (1.51 to 2.53), and the simulated TLB, whose ratio equals the page ratio, overestimates the speedup at every K.
+\item In coordinate order row-major order should be the fastest. This holds for every K.
+\item The benefit of software prefetching should follow the coverage C(D) and decrease with K. This holds in direction, apart from the K = 4 result discussed in Section~\ref{sec:6.3}. In magnitude the coverage is only an upper bound, and for K $\geq$ 3 the recovered share of the gap is less than half of the coverage.
+\end{enumerate}
+
+The ranking of the layouts is thus predicted correctly in every situation we tested, which was the criterion set in Section~\ref{sec:5.4}. The deviations concern the magnitudes, and each of them can be traced back to one of the simplifications from Section~\ref{sec:4.5}.
+
+The first simplification is the uniform cost of a TLB miss. The simulated TLB has a single level and treats every miss as equally expensive. The real processor has a second-level TLB that can also hold entries for 2 MB pages, and the page table entries needed after a TLB miss are often found in the cache, so many misses are resolved much faster than a full access to memory. This explains why the page ratio overestimates the speedup and why the 32-entry 2 MB TLB of the simulation still reports a ratio between 1.0 and 2.4, while the measurement shows that huge pages remove only a small part of the advantage.
+
+The second simplification is the uniform cost of a cache-line miss. With 2 MB pages the TLB term should be close to zero, and the model then predicts a speedup equal to the line ratio, 1.30 at K = 2 and 1.11 at K = 6. The measured speedup with huge pages is clearly larger, 1.42 and 1.32. A cache-line miss of the curve is therefore cheaper on average than one of row-major order. A plausible explanation is that the lines of a Morton stencil lie in a few neighbouring regions of memory, so that adjacent-line prefetching and the DRAM row buffer serve several of them at once, while the far neighbours of row-major order always fall into separate regions. Without performance counters we cannot confirm this.
+
+The third simplification is that the indexing cost is simply added to the memory cost. To check this term, we compare the measured difference between a layout and Morton with pdep in random order, per stencil, with the prediction (2K + 1)(c - $c_{\mathrm{pdep}}$) from Table~\ref{tab:6.7}. Since the cost of the bit loops grows with the number of bits per coordinate and the encoding benchmark uses n = 256 (8 bits), we scale the prediction by log2(n) / 8. For the Hilbert order the prediction is within 20\% of the measurement for every K, for example 447 ns predicted against 505 ns measured at K = 3, so the additive model describes this case well. For the loop version of Morton, however, the measured difference is 3.2 to 4.9 times larger than predicted, for example 164 ns instead of 51 ns at K = 3. The encoding benchmark measures many independent index computations that the processor can overlap freely. In the stencil the same computations precede loads that miss in the cache, and a likely explanation is that the long sequence of instructions of the bit loop limits how many of these misses the processor can have in flight at once. Indexing cost and memory cost then do not simply add up. Why this affects the Morton loop much more than the Hilbert computation remains an open question.
+
+In summary, the answer to RQ3 is that the simple model, without any fitted constants, predicts the correct ranking of the layouts in every tested situation and the correct direction of every trend in K and in the problem size. It does not predict the size of the effects: it overestimates the role of the TLB, underestimates the benefit of the curve in cache lines, and cannot capture the interaction between index computation and memory latency. For choosing a layout the model is sufficient, while a quantitative prediction would require at least a two-level TLB in the simulation and a cost per miss that depends on where in memory the missing lines lie.
+
+\section{Discussion}\label{sec:7}
+
+% TODO
+
+\subsection{Is there a best layout, or only a best layout for a given situation?}\label{sec:7.1}
+
+% TODO
+
+\subsection{Does the locality vs. indexing cost tradeoff apply beyond space-filling curves?}\label{sec:7.2}
+
+% TODO
+
+\subsection{The role of the TLB and page size}\label{sec:7.3}
+
+% TODO
+
+\subsection{Limitations}\label{sec:7.4}
+
+% TODO
+
+\section{Conclusions and Future Work}\label{sec:8}
+
+% TODO
+
+\subsection{Answers to the research questions}\label{sec:8.1}
+
+% TODO
+
+\subsection{Future directions: prefetching and locality at the hardware level}\label{sec:8.2}
+
+% TODO
+
+\bibliographystyle{ACM-Reference-Format}
+\bibliography{references}
+
+\end{document}
