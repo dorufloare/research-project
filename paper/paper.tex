@@ -24,19 +24,40 @@
 
 \section{Introduction}\label{sec:1}
 
-% TODO
-
 \subsection{Why the memory layout of multidimensional data matters}\label{sec:1.1}
 
-% TODO
+Many scientific and data-processing programs operate on dense multidimensional arrays, such as the grids of numerical solvers, image and volume data, or tensors. Since memory is one-dimensional, the program must map every K-dimensional coordinate to a linear position, and this mapping, the memory layout, decides which elements end up close to each other. The default layout of C and C++ is row-major order. It places the neighbours along the last dimension next to each other, but the neighbours along the other dimensions lie n, $n^{2}$, up to $n^{K-1}$ elements away. A kernel that reads the neighbourhood of a cell, such as a stencil, a local filter or a nearest-neighbour search, therefore touches more cache lines and more pages as K grows. Because a miss to main memory costs about two orders of magnitude more than a cache hit~\cite{drepper2007}, the layout can affect the running time of such kernels more than the computation they perform.
+
+Space-filling curves such as the Morton (Z-order) and Hilbert curves offer an alternative. They order the cells recursively by blocks, so that cells which are close in K-dimensional space tend to be close in memory as well. Curves have been used to reorder irregular data~\cite{ding1999,mellorcrummey2001}, to store dense matrices~\cite{chatterjee1999,thiyagalingam2004}, and in applications ranging from spectral element methods~\cite{araujo2021} to data distribution in parallel systems~\cite{walker2023movement}. The reported results are mixed: curve layouts are faster in some experiments and slower in others, and in several cases the reason is not clear~\cite{reissmann2016,swatman2023,walker2023movement}.
 
 \subsection{Locality, prefetching and index computation as competing concerns}\label{sec:1.2}
 
-% TODO
+We argue that the results are mixed because a layout is not characterised by its locality alone. Every layout balances three properties: its locality, that is, how many cache lines and pages the neighbourhood of a cell spans; its predictability, that is, how regular the resulting address stream appears to the hardware prefetcher; and its indexing cost, the work needed to compute the position of an element. Improving one of them tends to worsen another. Row-major order has the cheapest index, and its misses form a stream with a constant stride that hardware prefetchers follow easily, but its neighbourhoods are spread over many lines and pages. A space-filling curve improves locality, but its address stream jumps between blocks at every scale, which stride prefetchers cannot predict, and computing a position requires interleaving the bits of all coordinates. This cost is paid for each of the 2K + 1 accesses of a stencil, and it is considerably higher for the Hilbert curve than for the Morton curve. Prefetching in software along the curve could compensate for the hardware prefetcher, but only if it does not reintroduce the indexing cost.
+
+Existing work examines these properties one at a time (Section~\ref{sec:3}). Most studies consider two or three dimensions only, and most report only execution time, so the contributions of locality and of indexing cost cannot be separated. The interaction with the hardware prefetcher is rarely discussed, and the TLB is often given as a motivation for curve layouts without being measured~\cite{mellorcrummey2001,chatterjee1999}. As a consequence, it is difficult to explain why one layout is faster than another, or to predict which layout will be faster for a different number of dimensions, problem size or machine.
 
 \subsection{Contributions and research questions}\label{sec:1.3}
 
-% TODO
+This paper studies the three properties together, for K = 2 to 6 and five layouts: row-major order, a tiled layout, the Morton order computed with a bit loop and with the BMI2 pdep instruction, and the Hilbert order. We address the following research questions:
+
+\begin{description}
+\item[RQ1] How do space-filling curve layouts affect the hardware prefetcher, and to what extent can prefetching that follows the layout's own order compensate for it?
+\item[RQ2] How does the balance between locality, prefetch predictability and indexing cost change as the number of dimensions grows?
+\item[RQ3] How well can a simple analytical model predict which layout performs best, and what does it miss?
+\end{description}
+
+The paper makes the following contributions:
+
+\begin{itemize}
+\item A model of the tradeoff with one measurable quantity for each property: the footprint of a stencil in cache lines and pages, the coverage of cache misses by a window ahead of the traversal, and the indexing cost per stencil. All three are derived from the layout mapping alone and apply to any K (Section~\ref{sec:4}).
+\item A layout-aware software prefetcher that follows the curve in one dimension without computing the positions of neighbours, together with a measurement of how much of the penalty caused by the hardware prefetcher it recovers (Section~\ref{sec:6.3}).
+\item An experimental study for K = 2 to 6, two traversal orders, arrays from 32 KB to 1 GB, and 4 KB and 2 MB pages, in which cache and TLB simulation is used to separate the effects of the three properties (Sections~\ref{sec:5} and~\ref{sec:6}).
+\item A comparison of the predictions of the model with the measurements, which shows where a simple model is sufficient and where it fails (Section~\ref{sec:6.6}).
+\end{itemize}
+
+The results show that there is no best layout independent of the access pattern. When cells are visited in random order, Morton with pdep is the fastest layout for every K, but its advantage over row-major order decreases from about 1.6 at K = 2 to 1.3 at K = 6. When cells are visited in coordinate order, row-major order is 2.8 to 3.5 times faster. The Hilbert order has the same locality as Morton, but its indexing cost makes it 10.5 to 12.3 times slower in random order. The software prefetcher recovers 78\% of the penalty caused by the hardware prefetcher at K = 2 and 39\% at K = 3, but its benefit decreases as K grows. The model predicts the ranking of the layouts in every tested situation, but not the size of the differences. The code and the raw measurements are publicly available.\footnote{\url{https://github.com/dorufloare/research-project}}
+
+The remainder of the paper is organised as follows. Section~\ref{sec:2} introduces the necessary background on the memory hierarchy, hardware prefetching and space-filling curves. Section~\ref{sec:3} reviews related work. Section~\ref{sec:4} presents the model, and Section~\ref{sec:5} describes the experimental methodology. Section~\ref{sec:6} reports and analyses the results, Section~\ref{sec:7} discusses them, and Section~\ref{sec:8} concludes and outlines future work.
 
 \section{Background}\label{sec:2}
 
