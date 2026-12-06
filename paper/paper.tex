@@ -61,23 +61,35 @@ The remainder of the paper is organised as follows. Section~\ref{sec:2} introduc
 
 \section{Background}\label{sec:2}
 
-% TODO
+This section summarises the hardware mechanisms and the layouts that the rest of the paper relies on.
 
 \subsection{The memory hierarchy: caches, the TLB and pages}\label{sec:2.1}
 
-% TODO
+Data moves between main memory and the processor in cache lines of 64 bytes, and it passes through several levels of cache that are increasingly large and slow. An access served by the first-level cache takes a few cycles, while an access that misses in all levels and goes to main memory takes hundreds of cycles~\cite{drepper2007}. A layout benefits from spatial locality when the elements used together share cache lines, since a single transfer then serves several accesses.
+
+Programs use virtual addresses, which the processor translates to physical addresses in units of pages, 4 KB by default on x86-64. Recent translations are kept in the translation lookaside buffer (TLB), which has a few dozen entries in its first level and a few thousand in its second. On a TLB miss the processor walks the page table, which requires up to four additional memory accesses with four-level paging. Huge pages of 2 MB cover 512 times more memory per TLB entry and therefore reduce the number of TLB misses, at the cost of a coarser allocation granularity. Linux can provide them automatically through transparent huge pages, whose benefits and costs depend on the workload~\cite{choi2019}. For a layout, the number of pages touched by a neighbourhood plays the same role for the TLB as the number of cache lines plays for the caches.
 
 \subsection{Hardware prefetching and the access patterns it can predict}\label{sec:2.2}
 
-% TODO
+Hardware prefetchers observe the stream of cache misses and request data before the program needs it. The most common types are stream and stride prefetchers, which detect sequential accesses or accesses separated by a constant distance and then fetch the following lines ahead of the program~\cite{bakhshalipour2020}. These prefetchers typically operate within a page, since consecutive virtual pages are not necessarily contiguous in physical memory. More elaborate spatial and temporal prefetchers learn recurring patterns within a region or recurring sequences of misses, but they target repeated irregular patterns rather than a fixed ordering of a grid~\cite{bakhshalipour2020}.
+
+When the hardware cannot predict an access pattern, the program can issue prefetch instructions itself. On x86-64 these instructions request a cache line without blocking the program, and a hint selects the cache level into which the line is loaded. A software prefetch is useful only if it is issued early enough to hide the memory latency and if computing its address costs less than the latency it hides.
 
 \subsection{Space-filling curves and their generalization to K dimensions}\label{sec:2.3}
 
-% TODO
+A space-filling curve visits every cell of a grid with side $n = 2^m$ exactly once, and the position of a cell along the curve can be used as its position in memory. The Morton order, also called the Z-order, is obtained by interleaving the bits of the coordinates. For a cell with coordinates $(x_0, \ldots, x_{K-1})$, bit $b$ of coordinate $x_d$ becomes bit $bK + (K - 1 - d)$ of the index, so that the last coordinate provides the lowest bit of each group of K bits. The resulting order visits the grid in aligned blocks of $2^K$ cells, then in blocks of $2^K$ such blocks, and so on. On processors with the BMI2 extension, the pdep instruction deposits the bits of a value into the positions selected by a mask, so the bits of each coordinate can be spread in a single instruction, and the pext instruction performs the inverse operation.
+
+The Hilbert order traverses the same hierarchy of aligned blocks, but it rotates and reflects the sub-blocks so that consecutive cells along the curve are always adjacent in the grid. This gives slightly better locality along the curve, at the cost of a more complex index computation, because the orientation of each sub-block depends on all coarser levels. Skilling's algorithm~\cite{skilling2004} computes the Hilbert index for any number of dimensions by transforming the coordinates level by level and then interleaving their bits as for the Morton order. Both curves are defined for grids whose side is a power of two. Generalisations to arbitrary sizes exist~\cite{walker2023orderings}, but we do not consider them here.
 
 \subsection{Other layout strategies: row-major and tiling}\label{sec:2.4}
 
-% TODO
+In row-major order the index of a cell is
+\begin{equation*}
+L(x) = \sum_{d=0}^{K-1} x_d \, n^{K-1-d},
+\end{equation*}
+so the last coordinate varies fastest and the neighbour along dimension $d$ lies $n^{K-1-d}$ elements away. Column-major order, used by Fortran, is the same layout with the dimensions reversed.
+
+Tiling, also called blocking, divides the grid into tiles of $t^K$ cells and stores each tile contiguously, with the tiles themselves and the cells within each tile in row-major order. Most neighbours of a cell then lie in the same tile, which improves locality for a single cache or page size chosen through t. A space-filling curve applies the same idea recursively at every scale, which makes it independent of the sizes of the caches and pages, in the same way as cache-oblivious algorithms~\cite{frigo1999}. Tiling thus lies between row-major order and the curves: it improves locality at one level of the hierarchy, while its index requires a division and a remainder per dimension.
 
 \section{Related Work}\label{sec:3}
 
