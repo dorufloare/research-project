@@ -525,23 +525,33 @@ In summary, the answer to RQ3 is that the simple model, without any fitted const
 
 \section{Discussion}\label{sec:7}
 
-% TODO
+This section interprets the results beyond the individual research questions, relates them to the conflicting findings in the literature, and discusses the validity of our conclusions.
 
 \subsection{Is there a best layout, or only a best layout for a given situation?}\label{sec:7.1}
 
-% TODO
+Our results do not support a single best layout. The fastest layout depends on the access pattern and on how the index is computed. When the program visits the cells in coordinate order, row-major order is 2.8 to 3.5 times faster than Morton with pdep for every K. Its misses form a constant-stride stream that the hardware prefetcher follows, and the compiler can compute every neighbour as the position of the centre plus a constant offset, which is not possible for a curve. When the cells are visited in an order that does not follow the coordinates, as in the random traversal, and the data exceeds the L2 cache, Morton with pdep is the fastest layout for every K. When the traversal can follow the layout itself, Morton is again faster, because decoding a position with pext is cheaper than the divisions required by row-major order. When the data fits in the L2 cache, the choice of layout makes almost no difference.
+
+The same distinction explains much of the disagreement in the literature. \citet{swatman2023} find no layout that is better than row-major order for stencils traversed along the axes, while \citet{reissmann2016} and \citet{walker2023movement} report gains for curves in other kernels and on other machines. These results are not contradictory once the traversal order and the index computation are taken into account. In our experiments the same Morton layout is either the fastest or one of the slowest layouts depending only on whether its index is computed with pdep or with a loop over the bits, and the Hilbert order, despite having the same footprint as Morton, is about 11 times slower because of its index. Comparisons between layouts should therefore report how the index is computed and in which order the data is traversed, since both can outweigh the effect of the layout itself.
+
+The Hilbert order does not pay off for stencils in any of our experiments. Its smoother traversal does not change which cache lines and pages a neighbourhood touches, so it brings no locality advantage over Morton, while its index is the most expensive. It remains appropriate in settings where positions are computed rarely, for example when data is reordered once before the computation~\cite{ding1999,mellorcrummey2001}.
 
 \subsection{Does the locality vs. indexing cost tradeoff apply beyond space-filling curves?}\label{sec:7.2}
 
-% TODO
+The tiled layout shows that the tradeoff is not specific to curves. At K = 2 its smaller footprint outweighs its indexing cost and it is 22\% faster than row-major order, but from K = 3 on it is slower, by up to a factor of 2.9 at K = 6, because it needs a division and a remainder per dimension for each of the 2K + 1 accesses. For K = 4 and K = 5 it causes exactly the same simulated TLB misses as Morton and is still 1.8 and 3.3 times slower. More generally, any layout that improves locality through a more complex mapping pays for it on every access, while the locality gain applies only to the accesses that would otherwise miss. As K grows, the number of accesses per stencil grows linearly while the relative locality gain shrinks, so the balance moves towards the layout with the cheaper index.
+
+The cost can, however, be avoided by the algorithm rather than by the layout. If neighbour positions are computed incrementally, as with dilated arithmetic in our light stencil, the indexing cost disappears for Morton and both layouts execute the same instructions. The tradeoff is therefore a property of the combination of layout and access code. A layout with good locality is only useful if the kernel can reach the neighbours of a cell without paying the full index computation for each of them, which is easy for row-major order, where the compiler derives the offsets itself, and requires explicit effort for a curve.
 
 \subsection{The role of the TLB and page size}\label{sec:7.3}
 
-% TODO
+The TLB is often cited as a motivation for curve layouts~\cite{chatterjee1999,mellorcrummey2001}. Our measurements confirm that it matters, but show that it is not the main source of the advantage. With 2 MB pages, which remove almost all TLB misses for our arrays, the advantage of Morton over row-major order decreases by 44\% at K = 2 and 30\% at K = 3, and only by 4 to 16\% for K = 4 to 6. The larger part of the advantage therefore comes from the smaller number of cache lines. The TLB also starts to matter earlier than the caches suggest: at K = 3 Morton is already 31\% faster for an input array of 16 MB, which still fits in the L3 cache but spans more pages than the second-level TLB can map.
 
-\subsection{Limitations}\label{sec:7.4}
+For practice this means that huge pages and curve layouts are complementary rather than alternatives. Huge pages make the random-order stencil 13 to 30\% faster for both layouts, but they do not remove the advantage of the curve, and a curve layout remains beneficial when huge pages are used. For modelling, it means that a single-level TLB with a uniform miss cost overestimates the role of the TLB. The simulated page ratio predicts larger speedups than we measure at every K, because the second-level TLB and cached page table entries make many misses much cheaper than an access to memory.
 
-% TODO
+\subsection{Validity and limitations}\label{sec:7.4}
+
+Several measures support the internal validity of the results. Automated tests verify that every layout is a bijection for K = 1 to 6 and that all traversals produce the same results for every layout. All layouts are evaluated on the same sequence of random cells. Transparent huge pages are disabled for the 4 KB experiments, and the absence of huge pages is verified in every run. The stencil function is forced to be inlined, so that differences between layouts are not caused by inconsistent compiler decisions. Measurements are taken in interleaved rounds and we report the minimum, which reduces the influence of other activity on the machine. Where our experiments are comparable to earlier work, the results agree with it (Table~\ref{tab:3.1}).
+
+The conclusions are nevertheless limited in several ways. All experiments run on a single processor, an Intel Core Ultra 7 155H, with one compiler under WSL2. Other microarchitectures have different prefetchers and TLBs, and on AMD processors before Zen 3 the pdep instruction is implemented in microcode and is considerably slower, which would change the balance in favour of row-major order. Hardware performance counters are not available in WSL, so the cache and TLB behaviour is obtained from simulations that are fully associative, use exact LRU replacement and do not model the hardware prefetcher. To keep the array size constant, the side length n decreases as K grows, from 4096 at K = 2 to 16 at K = 6, so the effects of K and of n are not fully separated, and the size sweep was performed for K = 3 only. We consider a single kernel shape, the (2K + 1)-point stencil on 8-byte values, a single thread, and grids whose side is a power of two. Finally, the speedup ratios differ by up to 0.1 between two benchmarks that measure the same comparison, which bounds the precision of the reported ratios. The direction of every effect we report is larger than this uncertainty, but small differences, such as the exact trend of the speedup for K = 3 to 5, should be interpreted with care.
 
 \section{Conclusions and Future Work}\label{sec:8}
 
