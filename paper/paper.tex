@@ -8,6 +8,7 @@
 \begin{document}
 
 \title{Locality, Prefetching and Indexing Cost: Understanding the Tradeoffs of Space-Filling Curve Layouts in K Dimensions}
+\titlenote{2020 Mathematics Subject Classification: 68P05 (Data structures), 68M20 (Performance evaluation), 68M07 (Mathematical problems of computer architecture).}
 
 \author{Doru Floare}
 \affiliation{%
@@ -15,10 +16,15 @@
   \city{Cluj-Napoca}
   \country{Romania}}
 
-% TODO: CCS concepts and keywords
 \begin{abstract}
-% TODO
+Space-filling curves such as the Morton and Hilbert orders are used as memory layouts for multidimensional arrays because they keep neighbouring cells close in memory, but the reported performance gains are inconsistent. We study memory layouts as a tradeoff between three properties: locality, predictability for the hardware prefetcher, and the cost of computing an index. We propose a simple analytical model that derives a measurable quantity for each property from the layout mapping alone, for any number of dimensions K, and a software prefetcher that follows the order of the curve without computing the positions of neighbours. We compare the model with measurements of a stencil kernel on row-major, tiled, Morton and Hilbert layouts for K = 2 to 6, with 4 KB and 2 MB pages. When cells are visited in random order, Morton with hardware-supported bit interleaving is the fastest layout for every K, but its speedup over row-major order decreases from about 1.6 at K = 2 to between 1.3 and 1.4 at K = 6. When cells are visited in coordinate order, row-major order is 2.8 to 3.5 times faster than Morton. Software prefetching recovers 78\% of the penalty of traversing the curve at K = 2, but less than 30\% for K $\geq$ 4. The model identifies the fastest layout in every tested situation, but not the size of the differences.
 \end{abstract}
+
+\ccsdesc[500]{Software and its engineering~Software performance}
+\ccsdesc[300]{Theory of computation~Data structures design and analysis}
+\ccsdesc[300]{Computer systems organization~Architectures}
+
+\keywords{memory layout, space-filling curves, Morton order, Hilbert curve, hardware prefetching, software prefetching, translation lookaside buffer, stencil computation}
 
 \maketitle
 
@@ -555,15 +561,30 @@ The conclusions are nevertheless limited in several ways. All experiments run on
 
 \section{Conclusions and Future Work}\label{sec:8}
 
-% TODO
+This paper studied memory layouts for K-dimensional arrays as a tradeoff between locality, predictability for the hardware prefetcher, and indexing cost. We described each property with a quantity derived from the layout mapping, and compared the resulting expectations with measurements of row-major, tiled, Morton and Hilbert layouts for K = 2 to 6.
 
 \subsection{Answers to the research questions}\label{sec:8.1}
 
-% TODO
+\textbf{RQ1.} Space-filling curves replace the constant-stride miss stream of row-major order with offsets spread over several orders of magnitude, which a stride prefetcher cannot follow. When the curve is traversed in its own order, this costs 10 to 17\% in our light stencil. A software prefetcher that follows the curve recovers 78\% of this penalty at K = 2 and 39\% at K = 3, but only 16 to 28\% for K = 4 to 6.
+
+\textbf{RQ2.} The advantage of the curves becomes smaller as K grows. In random order Morton with pdep is the fastest layout for every K, but its speedup over row-major order decreases from about 1.6 at K = 2 to between 1.3 and 1.4 at K = 6. The relative saving in cache lines and pages shrinks, while the index is computed 2K + 1 times per stencil and becomes more expensive with every dimension. Layouts with a costly index, such as the Hilbert order, do not recover this cost for any K.
+
+\textbf{RQ3.} The model predicts which layout is fastest in every situation we tested, without fitted constants, but it does not predict by how much. It overestimates the effect of the TLB and underestimates the benefit of touching fewer cache lines. It is therefore suitable for choosing a layout, but not for estimating execution times.
+
+For programs that visit the cells in coordinate order, row-major order remains the best choice. A curve is worthwhile when the data exceeds the L2 cache, the accesses do not follow the coordinates, and the index can be computed in a few instructions.
 
 \subsection{Future directions: prefetching and locality at the hardware level}\label{sec:8.2}
 
-% TODO
+The most immediate extension is to repeat the experiments on other processors with access to hardware performance counters. This would show whether the conclusions hold for other prefetchers and TLBs, and would allow the simulated cache and TLB misses to be compared with real ones. Varying n independently of K, and adding other kernels and multiple threads, would address the remaining limitations from Section~\ref{sec:7.4}.
+
+Since software prefetching recovers only part of the penalty, a further question is whether the problem should be addressed below the program. Four directions follow from our results:
+
+\begin{enumerate}
+\item whether a hardware prefetcher could recognise and follow a non-linear order such as a space-filling curve, and what information it would need;
+\item what the behaviour of a layout-aware software prefetcher, in particular the decrease of its coverage with K, implies for the design of such hardware;
+\item whether multidimensional locality could be provided by address translation or by the memory controller, so that programs keep a simple index and still benefit from the curve order;
+\item whether pages that cover multidimensional blocks, instead of contiguous address ranges, would change the tradeoff.
+\end{enumerate}
 
 \bibliographystyle{ACM-Reference-Format}
 \bibliography{references}
