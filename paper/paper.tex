@@ -1,6 +1,7 @@
 \documentclass[acmsmall,screen,review]{acmart}
 
 \usepackage{tabularx}
+\usepackage{tikz}
 
 \setcopyright{none}
 \acmJournal{TACO}
@@ -63,7 +64,7 @@ The paper makes the following contributions:
 
 The results show that there is no best layout independent of the access pattern. When cells are visited in random order, Morton with pdep is the fastest layout for every K, but its advantage over row-major order decreases from about 1.6 at K = 2 to 1.3 at K = 6. When cells are visited in coordinate order, row-major order is 2.8 to 3.5 times faster. The Hilbert order has the same locality as Morton, but its indexing cost makes it 10.5 to 12.3 times slower in random order. The software prefetcher recovers 78\% of the penalty caused by the hardware prefetcher at K = 2 and 39\% at K = 3, but its benefit decreases as K grows. The model predicts the ranking of the layouts in every tested situation, but not the size of the differences. The code and the raw measurements are publicly available.\footnote{\url{https://github.com/dorufloare/research-project}}
 
-The remainder of the paper is organised as follows. Section~\ref{sec:2} introduces the necessary background on the memory hierarchy, hardware prefetching and space-filling curves. Section~\ref{sec:3} reviews related work. Section~\ref{sec:4} presents the model, and Section~\ref{sec:5} describes the experimental methodology. Section~\ref{sec:6} reports and analyses the results, Section~\ref{sec:7} discusses them, and Section~\ref{sec:8} concludes and outlines future work.
+The remainder of the paper is organised as follows. Section~\ref{sec:2} introduces the necessary background on the memory hierarchy, hardware prefetching and space-filling curves. Section~\ref{sec:3} reviews related work. Section~\ref{sec:4} presents the model, and Section~\ref{sec:5} describes the experimental methodology. Section~\ref{sec:6} first applies the model to a small example and then reports and analyses the results, Section~\ref{sec:7} discusses them, and Section~\ref{sec:8} concludes and outlines future work.
 
 \section{Background}\label{sec:2}
 
@@ -273,6 +274,112 @@ The cases in which the model fails are as informative as those in which it succe
 \section{Results and Analysis}\label{sec:6}
 
 This section presents the case study of this paper: the measurements and simulations described in Section~\ref{sec:5}, compared with the expectations from Section~\ref{sec:4.5}. All times are the minimum over the rounds of one experiment, and unless stated otherwise the arrays use 4 KB pages and the problem sizes from Section~\ref{sec:5.2} (n = 4096, 256, 64, 32 and 16 for K = 2 to 6).
+
+\subsection{A worked example on an $8 \times 8$ grid}\label{sec:example}
+
+Before the measurements, we apply the model by hand to a grid with K = 2 and n = 8, which has only 64 cells. A cache line holds 8 elements, as on the real machine. A real page would contain the whole grid, so for this example we use pages of 16 elements. Figure~\ref{fig:example} shows the order in which the two layouts store the cells. A cache line covers one full row of the grid in row-major order, but a compact block of $2 \times 4$ cells in Morton order.
+
+\begin{figure}[tbp]
+\centering
+% one colour per cache line
+\definecolor{line0}{HTML}{4477AA}
+\definecolor{line1}{HTML}{EE7733}
+\definecolor{line2}{HTML}{228833}
+\definecolor{line3}{HTML}{CC3377}
+\definecolor{line4}{HTML}{33AACC}
+\definecolor{line5}{HTML}{BBA020}
+\definecolor{line6}{HTML}{7755AA}
+\definecolor{line7}{HTML}{777777}
+% #1: row of position \p, #2: column of position \p, #3: title
+\newcommand{\layoutpanel}[3]{%
+  \foreach \p in {0,...,63} {
+    \pgfmathtruncatemacro{\row}{#1}
+    \pgfmathtruncatemacro{\col}{#2}
+    \pgfmathtruncatemacro{\ln}{int(\p / 8)}
+    \coordinate (p\p) at (\col + 0.55, -\row - 0.62);
+    \fill[line\ln!22] (\col, -\row) rectangle +(1, -1);
+    \draw[white, thin] (\col, -\row) rectangle +(1, -1);
+  }
+  \foreach \p in {0,...,62} {
+    \pgfmathtruncatemacro{\q}{\p + 1}
+    \pgfmathtruncatemacro{\ln}{int(\p / 8)}
+    \pgfmathtruncatemacro{\last}{mod(\p, 8) == 7}
+    \ifnum\last=1 \draw[black!45, densely dotted, semithick] (p\p) -- (p\q);
+    \else \draw[line\ln, very thick, line cap=round] (p\p) -- (p\q); \fi
+  }
+  \foreach \p in {0,...,63} {
+    \pgfmathtruncatemacro{\ln}{int(\p / 8)}
+    \node[font=\tiny, inner sep=0.6pt, fill=line\ln!22] at ([shift={(-0.27, 0.36)}]p\p) {\p};
+  }
+  \foreach \i in {0,...,7} {
+    \node[font=\scriptsize] at (-0.35, -\i - 0.5) {\i};
+    \node[font=\scriptsize] at (\i + 0.5, 0.35) {\i};
+  }
+  % stencil of cell (5, 2)
+  \draw[line width=1.3pt] (2, -4) -- (3, -4) -- (3, -5) -- (4, -5) -- (4, -6) -- (3, -6) -- (3, -7)
+    -- (2, -7) -- (2, -6) -- (1, -6) -- (1, -5) -- (2, -5) -- cycle;
+  \node[font=\small] at (4, 1.1) {#3};
+}
+% #1: positions read by the stencil, #2: label
+\newcommand{\memorystrip}[2]{%
+  \node[font=\footnotesize, anchor=south west, inner xsep=0pt] at (0, 1) {#2};
+  \foreach \ln in {0,...,7} {
+    \fill[line\ln!35] (8 * \ln, 0) rectangle +(8, 1);
+    \node[font=\scriptsize] at (8 * \ln + 4, -0.5) {line \ln};
+  }
+  \foreach \p in {#1} \fill[black] (\p, 0) rectangle +(1, 1);
+  \foreach \p in {1,...,63} \draw[white, thin] (\p, 0) -- +(0, 1);
+  \foreach \ln in {0,...,8} \draw[black!70] (8 * \ln, 0) -- +(0, 1);
+  \draw[black!70] (0, 0) rectangle (64, 1);
+}
+\begin{tikzpicture}[x=0.66cm, y=0.66cm]
+  \begin{scope}
+    \layoutpanel{int(\p / 8)}{mod(\p, 8)}{Row-major}
+  \end{scope}
+  \begin{scope}[xshift=6.7cm]
+    \layoutpanel{mod(int(\p / 2), 2) + 2 * mod(int(\p / 8), 2) + 4 * int(\p / 32)}%
+      {mod(\p, 2) + 2 * mod(int(\p / 4), 2) + 4 * mod(int(\p / 16), 2)}{Morton}
+  \end{scope}
+  \begin{scope}[yshift=-6.6cm, x=0.187cm, y=0.4cm]
+    \memorystrip{34, 41, 42, 43, 50}{Memory, row-major: the stencil reads 3 cache lines}
+  \end{scope}
+  \begin{scope}[yshift=-8.0cm, x=0.187cm, y=0.4cm]
+    \memorystrip{35, 36, 38, 39, 44}{Memory, Morton: the stencil reads 2 cache lines}
+  \end{scope}
+\end{tikzpicture}
+\caption{An $8 \times 8$ grid stored in row-major and in Morton order. Top: the order in which the cells are stored, with one colour per cache line of 8 elements. The number in each cell is its position in memory, and dotted segments connect the end of one cache line to the start of the next. Rows are indexed by $x_0$ and columns by $x_1$. The black outline marks the stencil of cell (5, 2). Bottom: the same 64 elements as they lie in memory, with the five elements of the stencil in black.}
+\Description{Two 8 by 8 grids with the path of the row-major and the Morton order, coloured by cache line. In row-major order each cache line is one row. In Morton order the path has a recursive Z shape and each cache line is a block of 2 rows and 4 columns. Below, two strips show the position of the stencil cells in memory: in three cache lines for row-major order and in two for Morton.}
+\label{fig:example}
+\end{figure}
+
+\textbf{Step 1: index computation.} Consider the cell x = (5, 2). In row-major order its position is $5 \cdot 8 + 2 = 42$. For the Morton order we write the coordinates in binary, $5 = 101_2$ and $2 = 010_2$, and interleave their bits starting with the first coordinate, which gives $100110_2 = 38$. With pdep, the bits of 5 are deposited into the mask $101010_2$, giving $100010_2$, the bits of 2 into the mask $010101_2$, giving $000100_2$, and the two results are combined with a bitwise OR.
+
+\textbf{Step 2: footprint.} Table~\ref{tab:example} repeats this computation for the four neighbours and divides each position by 8 and by 16 to obtain the cache line and the page. The stencil touches 3 lines and 2 pages in row-major order, but only 2 lines and 1 page in Morton order, as the lower part of Figure~\ref{fig:example} shows. The gain depends on the position of the cell. For the cell (3, 3), which lies at the corner of a $4 \times 4$ block, the Morton stencil touches 3 lines and 3 pages, one page more than row-major order. Averaged over the 36 interior cells, row-major order touches 3 lines and 2 pages, and Morton 2.33 lines and 1.67 pages.
+
+\begin{table}[tbp]
+\small
+\caption{Stencil of cell (5, 2) on the $8 \times 8$ grid, with lines of 8 and pages of 16 elements.}
+\label{tab:example}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & \multicolumn{3}{c}{Row-major} & \multicolumn{3}{c}{Morton} \\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+Cell & Position & Line & Page & Position & Line & Page \\
+\midrule
+(5, 2) & 42 & 5 & 2 & 38 & 4 & 2 \\
+(4, 2) & 34 & 4 & 2 & 36 & 4 & 2 \\
+(6, 2) & 50 & 6 & 3 & 44 & 5 & 2 \\
+(5, 1) & 41 & 5 & 2 & 35 & 4 & 2 \\
+(5, 3) & 43 & 5 & 2 & 39 & 4 & 2 \\
+\midrule
+Distinct & & 3 & 2 & & 2 & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Step 3: predictability.} We now look at the distance in memory from a cell to its neighbour in the next row. In row-major order it is always 8, a constant stride. In Morton order it is 6, 2, 22, 2, 6 and 2 for the interior rows 1 to 6. A software prefetcher that looks D = 8 elements ahead would cover the distances 2 and 6, but not 22, which occurs between rows 3 and 4, where the curve has to complete the upper right quarter of the grid before it reaches the lower half.
+
+\textbf{Step 4: prediction.} The line ratio of the two layouts is $3 / 2.33 = 1.29$ in favour of Morton. On a grid this small the model still predicts no advantage, because all the data fits in the cache and the memory terms vanish. The advantage should appear only when the grid is much larger than the cache and is visited in random order. The following sections test this on real grids, where for K = 2 and n = 4096 the line ratio is almost the same, 1.30.
 
 \subsection{Locality across layouts and dimensions}\label{sec:6.1}
 
